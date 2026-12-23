@@ -1,0 +1,8 @@
+# farm map files stay out of GitHub
+*.zip
+*.shp
+*.dbf
+*.shx
+*.prj
+*.kml
+*.geojson

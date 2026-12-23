@@ -1,0 +1,240 @@
+<!doctype html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes"><title>K-Line Shifter</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+html,body{margin:0;height:100%;font-family:-apple-system,sans-serif;background:#000}
+body{display:flex;flex-direction:column}#map{flex:1}
+#guide{color:#fff;font-size:44px;font-weight:700;text-align:center;padding:8px}
+#guide.on{background:#157f3b}
+#bar{display:flex;flex-wrap:wrap;gap:6px;padding:6px}
+button{flex:1;font-size:19px;padding:14px 8px;border:0;border-radius:8px}
+#img{display:none;position:fixed;inset:0;z-index:2000;background:#000;overflow:auto;color:#fff}
+#img img{width:100%}
+.signin{display:none;position:fixed;inset:0;z-index:3000;background:#000d;padding:16px}
+.signin form{max-width:420px;margin:40px auto;background:#fff;padding:16px;border-radius:10px;display:flex;flex-direction:column;gap:10px}
+.signin input{font-size:20px;padding:12px}.signin button{background:#ddd;flex:none}
+.pad{font-size:13px;font-weight:700;padding:1px 4px}.far .pad{display:none}
+</style></head><body>
+<div id="next" style="color:#ffd400;font-size:30px;font-weight:700;text-align:center;padding:4px"></div><div id="guide">Set A, then B</div><div id="map"></div>
+<div id="bar">
+<select id="sets" style="flex:1 1 100%;font-size:20px;padding:10px"></select>
+<div id="tabs" style="display:flex;gap:6px;flex:1 1 100%"></div>
+<button id="new">New paddock</button><button id="del">Delete K-Line</button>
+<button id="load">Load map</button><button id="a">Set A</button><button id="b">Set B</button>
+<button id="curve">Trace curve</button><button id="done">Pod shifted</button><button id="undo">Undo shift</button><button id="restart">Back to 1</button><button id="clear">Clear numbers</button><button id="follow">Follow: on</button><button id="cloud">Online backup: sign in</button>
+</div>
+<input type="file" id="file" accept=".zip,.kml,.geojson,.json,image/*" hidden>
+<div id="img"><p id="msg"></p><img id="pic"></div>
+<div class="signin" id="signin"><form id="form"><b>Sign in to back up online</b>
+<input id="email" type="email" placeholder="Email" autocomplete="username" autocapitalize="off" required>
+<input id="pass" type="password" placeholder="Password" autocomplete="current-password" required>
+<button>Sign in</button><button type="button" id="cancel">Cancel</button></form></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/shpjs@4.0.4/dist/shp.min.js"></script>
+<script>
+const SPACING=15,$=id=>document.getElementById(id);
+const get=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
+const put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){alert('Could not save on this iPad (file may be too big).')}};
+const map=L.map('map').setView([-41,174],6);
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:20,maxNativeZoom:18,attribution:'Imagery: Esri'}).addTo(map);
+let sets=get('sets',[]),cur=get('cur',0),A=null,B=null,last=null,pos=null,heading=null,follow=true,path=null,trace=null,me,paddocks,overlay;
+// paddock names only show once zoomed in, so they don't pile on top of each other
+const zoomNames=()=>map.getContainer().classList.toggle('far',map.getZoom()<15);map.on('zoomend',zoomNames);zoomNames();
+const lines=L.layerGroup().addTo(map),marks=L.layerGroup().addTo(map),arrow=L.polyline([],{color:'#ffd400',weight:4,dashArray:'8 8'}).addTo(map);
+
+function showGeo(g,fit){if(paddocks)map.removeLayer(paddocks);
+ paddocks=L.geoJSON(g,{style:{color:'#ffd400',weight:3,fill:false},onEachFeature:(f,l)=>{const q=f.properties||{},ks=Object.keys(q).filter(k=>q[k]),key=ks.find(k=>/nam|label/i.test(k))||ks.find(k=>/paddock/i.test(k)&&!/id$/i.test(k)),n=key&&q[key];if(n)l.bindTooltip(document.createTextNode(n),{permanent:true,direction:'center',className:'pad'})}}).addTo(map);
+ if(fit&&paddocks.getBounds().isValid())map.fitBounds(paddocks.getBounds())}
+function showImg(o,fit){if(overlay)map.removeLayer(overlay);overlay=L.imageOverlay(o.src,o.bounds,{opacity:.85}).addTo(map);if(fit)map.fitBounds(o.bounds)}
+function kml(text){const d=new DOMParser().parseFromString(text,'text/xml'),features=[];
+ const pts=e=>e.textContent.trim().split(/\s+/).map(s=>s.split(',').slice(0,2).map(Number));
+ d.querySelectorAll('Placemark').forEach(p=>{const name=p.querySelector('name')?.textContent;
+  p.querySelectorAll('Polygon,LineString').forEach(s=>{const c=s.querySelector('coordinates');if(!c)return;
+   features.push({type:'Feature',properties:{name},geometry:s.tagName==='Polygon'?{type:'Polygon',coordinates:[pts(c)]}:{type:'LineString',coordinates:pts(c)}})})});
+ return{type:'FeatureCollection',features}}
+
+$('load').onclick=()=>$('file').click();
+$('file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
+ if(f.type.startsWith('image/'))return align(f);
+ if(/\.zip$/i.test(f.name)){try{let g=await shp(await f.arrayBuffer());
+   if(Array.isArray(g))g={type:'FeatureCollection',features:g.flatMap(x=>x.features)};
+   const b=L.geoJSON(g).getBounds();if(!b.isValid()||Math.abs(b.getNorth())>90||Math.abs(b.getEast())>180)return alert('This zip has no usable map projection. Re-export it with the .prj file, or as WGS84.');
+   showGeo(g,true);follow=false;$('follow').textContent='Follow: off';put('geo',g)}
+  catch(err){alert('Could not read that zip. It needs the .shp, .dbf and .prj files.')}return}
+ try{const t=await f.text(),g=/\.kml$/i.test(f.name)?kml(t):JSON.parse(t);
+  if(g.features&&!g.features.length)throw 0;showGeo(g,true);follow=false;$('follow').textContent='Follow: off';put('geo',g)}
+ catch(err){alert('Could not read paddocks from that file. Use KML (not KMZ) or GeoJSON.')}};
+
+// Picture maps: tap 2 far-apart spots on the picture, then the same 2 on the satellite view. Picture must be north-up.
+function align(file){const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{
+ const s=Math.min(1,1800/im.width),c=document.createElement('canvas');c.width=im.width*s;c.height=im.height*s;
+ c.getContext('2d').drawImage(im,0,0,c.width,c.height);const src=c.toDataURL('image/jpeg',.75),px=[],ll=[];
+ follow=false;$('follow').textContent='Follow: off';$('pic').src=src;$('img').style.display='block';
+ $('msg').textContent='Tap a corner or gate on your picture (1 of 2)';
+ $('pic').onclick=ev=>{const b=$('pic').getBoundingClientRect(),k=c.width/b.width;px.push([(ev.clientX-b.left)*k,(ev.clientY-b.top)*k]);
+  if(px.length<2){$('msg').textContent='Tap a second spot, diagonally far from the first';return}
+  $('img').style.display='none';$('guide').textContent='Tap spot 1 on map';
+  const tap=e=>{ll.push(e.latlng);if(ll.length<2){$('guide').textContent='Tap spot 2 on map';return}
+   map.off('click',tap);const dx=px[1][0]-px[0][0],dy=px[1][1]-px[0][1];
+   const sx=(ll[1].lng-ll[0].lng)/dx,sy=(ll[1].lat-ll[0].lat)/dy;
+   if(!(sx>0&&sy<0)){alert('Those points did not line up. Load the picture again.');return guide()}
+   const W=ll[0].lng-px[0][0]*sx,N=ll[0].lat-px[0][1]*sy;
+   const o={src,bounds:[[N+c.height*sy,W],[N,W+c.width*sx]]};showImg(o,true);put('img',o);guide()};
+  map.on('click',tap)}};
+ im.src=r.result};r.readAsDataURL(file)}
+
+const M=111320;
+const xy=p=>[(p[1]-A[1])*M*Math.cos(A[0]*Math.PI/180),(p[0]-A[0])*M];
+const ll=(x,y)=>[A[0]+y/M,A[1]+x/(M*Math.cos(A[0]*Math.PI/180))];
+function unit(){const[x,y]=xy(B),n=Math.hypot(x,y);return[x/n,y/n]}
+function draw(){lines.clearLayers();marks.clearLayers();
+ sets.forEach(x=>{if(x!==sets[cur]&&sets[cur]&&pad(x)===pad(sets[cur]))(x.spots||[]).forEach(o=>L.circleMarker(o.p,{radius:4,color:'#aaa',interactive:false}).addTo(marks))});
+ const c=sets[cur];(c?.spots||[]).forEach((x,i)=>L.circleMarker(x.p,{radius:8,color:'#fff',fillColor:i===c.next?'#ffd400':'#1e90ff',fillOpacity:1})
+  .bindTooltip((i+1)+(x.t?' · '+new Date(x.t).toLocaleDateString('en-NZ',{day:'numeric',month:'short'}):''),{permanent:true}).addTo(marks));
+ if(trace&&trace.length>1)L.polyline(trace,{color:'#f0f',weight:4}).addTo(lines);
+ if(path)return drawCurve();
+ if(!A)return;L.circleMarker(A,{color:'#f00'}).addTo(lines);if(!B)return;
+ const[ux,uy]=unit();for(let k=-40;k<=40;k++){const ox=-uy*k*SPACING,oy=ux*k*SPACING;
+  L.polyline([ll(ox-ux*1000,oy-uy*1000),ll(ox+ux*1000,oy+uy*1000)],{color:k?'#fff':'#f00',weight:k?1:3,interactive:false}).addTo(lines)}}
+function normals(q){return q.map((p,i)=>{const a=q[Math.max(0,i-1)],b=q[Math.min(q.length-1,i+1)],n=Math.hypot(b[0]-a[0],b[1]-a[1])||1;return[-(b[1]-a[1])/n,(b[0]-a[0])/n]})}
+function drawCurve(){const q=path.map(xy),n=normals(q);for(let k=-10;k<=10;k++)
+ L.polyline(q.map((p,i)=>ll(p[0]+n[i][0]*k*SPACING,p[1]+n[i][1]*k*SPACING)),{color:k?'#fff':'#f00',weight:k?1:3,interactive:false}).addTo(lines)}
+// nearest point on the traced fence line: signed distance (left is +) and direction there
+function nearest(){const q=path.map(xy),[x,y]=xy(pos.p);let best;
+ for(let i=1;i<q.length;i++){const[ax,ay]=q[i-1],dx=q[i][0]-ax,dy=q[i][1]-ay,n=Math.hypot(dx,dy);if(!n)continue;
+  const t=Math.max(0,Math.min(1,((x-ax)*dx+(y-ay)*dy)/(n*n))),dist=Math.hypot(x-ax-t*dx,y-ay-t*dy);
+  if(!best||dist<best.dist)best={dist,d:(dx*(y-ay)-dy*(x-ax)>=0?1:-1)*dist,ux:dx/n,uy:dy/n}}
+ return best}
+const metres=(a,b)=>Math.hypot((a[0]-b[0])*M,(a[1]-b[1])*M*Math.cos(a[0]*Math.PI/180));
+function showNext(){const c=sets[cur],t=c?.spots?.[c.next];
+ arrow.setLatLngs(t&&pos?[pos.p,t.p]:[]);
+ $('next').textContent=!c?'':'Next: shift '+((c.next||0)+1)+(t?(pos?' · '+Math.round(metres(pos.p,t.p))+' m away':''):' (not marked yet)')}
+let gpsMsg='Waiting for GPS';
+const rough=()=>pos.acc>30;
+// true if it's OK to save the current position
+function goodFix(){if(!pos){alert('No GPS position yet.');return false}
+ return !rough()||confirm('GPS is only good to '+Math.round(pos.acc)+' m right now. Save this spot anyway?')}
+function guide(){showNext();tabs();const g=$('guide');g.className='';g.style.fontSize=pos?'34px':'22px';
+ if(!pos){g.textContent=gpsMsg;return}
+ if(rough()){g.style.fontSize='22px';g.textContent='GPS too rough (±'+Math.round(pos.acc)+' m). Wait in open sky. If it stays like this, check Precise Location is on.';return}
+ if(trace){g.textContent='Tracing: ride the fence, then tap Stop';g.style.fontSize='28px';return}
+ if(!path&&(!A||!B)){g.textContent=A?'Ride to the other end, Set B':'Set A, then B';return}
+ let ux,uy,d;if(path)({ux,uy,d}=nearest());else{[ux,uy]=unit();const[x,y]=xy(pos.p);d=ux*y-uy*x}
+ const k=Math.round(d/SPACING),off=d-k*SPACING;
+ let right=off>0;
+ if(heading!=null){const h=heading*Math.PI/180;if(Math.sin(h)*ux+Math.cos(h)*uy<0)right=!right}
+ const ok=Math.abs(off)<2;if(ok)g.className='on';
+ g.textContent=(ok?'ON LINE':(right?Math.abs(off).toFixed(0)+' m ▶':'◀ '+Math.abs(off).toFixed(0)+' m'))+'  (line '+k+', GPS ±'+Math.round(pos.acc)+' m)';}
+function choose(i){cur=Math.max(0,Math.min(i,sets.length-1));A=sets[cur]?.A??null;B=sets[cur]?.B??null;path=sets[cur]?.path??null;put('sets',sets);put('cur',cur);
+ const m=$('sets');m.textContent='';if(!sets.length)m.add(new Option('No paddocks yet: tap New paddock',0));
+ sets.forEach((x,n)=>m.add(new Option(x.name,n)));m.value=cur;draw();guide()}
+const pad=x=>x.paddock??x.name;
+function newSet(){const n=(prompt('Paddock name')||'').trim();if(!n)return;
+ const c=+prompt('How many K-Lines in this paddock? (1, 2 or 3)','2');if(![1,2,3].includes(c))return alert('Enter 1, 2 or 3.');
+ const first=sets.length;for(let i=1;i<=c;i++)sets.push({paddock:n,name:n+' - line '+i,A:null,B:null});choose(first)}
+function tabs(){const t=$('tabs');t.textContent='';if(!sets[cur])return;
+ sets.forEach((x,i)=>{if(pad(x)!==pad(sets[cur]))return;const b=document.createElement('button');
+  b.textContent=x.name.replace(pad(x)+' - ','')+': next '+((x.next||0)+1);
+  if(i===cur)b.style.background='#ffd400';b.disabled=!!trace;b.onclick=()=>choose(i);t.appendChild(b)})}
+$('new').onclick=newSet;
+$('sets').onchange=e=>{choose(+e.target.value);if(A&&B){follow=false;$('follow').textContent='Follow: off';map.setView(A,17)}};
+$('del').onclick=()=>{if(sets.length&&confirm('Delete "'+sets[cur].name+'"?')){sets.splice(cur,1);last=null;choose(0)}};
+function setPoint(which){
+ if(trace)return alert('Stop the trace first.');if(!goodFix())return;
+ if(!sets.length)newSet();if(!sets.length)return;
+ if(which==='A'){if(A&&!confirm('Replace the current A-B line?'))return;A=pos.p;B=null}
+ else{if(!A)return alert('Set A first.');const[x,y]=xy(pos.p);if(Math.hypot(x,y)<30)return alert('Ride at least 30 m from A before setting B.');B=pos.p}
+ sets[cur].A=A;sets[cur].B=B;delete sets[cur].path;choose(cur)}
+$('a').onclick=()=>setPoint('A');$('b').onclick=()=>setPoint('B');
+$('curve').onclick=()=>{
+ if(!trace){if(!goodFix())return;if(!sets.length)newSet();if(!sets.length)return;
+  if((sets[cur].path||sets[cur].A)&&!confirm('Replace the current line?'))return;
+  trace=[pos.p];$('curve').textContent='Stop trace';$('sets').disabled=$('new').disabled=$('del').disabled=true;draw();guide();return}
+ const t=trace;trace=null;$('curve').textContent='Trace curve';$('sets').disabled=$('new').disabled=$('del').disabled=false;
+ if(t.length<3){alert('Trace too short, nothing saved.');draw();guide();return}
+ sets[cur].path=t;sets[cur].A=t[0];sets[cur].B=null;choose(cur)};
+const snap=()=>last={i:cur,spots:JSON.stringify(sets[cur].spots||[]),next:sets[cur].next||0};
+function save(){put('sets',sets);draw();guide()}
+$('done').onclick=()=>{if(!goodFix())return;if(!sets.length)newSet();if(!sets.length)return;
+ const c=sets[cur];c.spots??=[];c.next??=0;const t=c.spots[c.next];
+ if(t&&metres(pos.p,t.p)>10&&!confirm('You are '+Math.round(metres(pos.p,t.p))+' m from shift '+(c.next+1)+'. Count it anyway?'))return;
+ snap();if(t)t.t=Date.now();else c.spots.push({p:pos.p,t:Date.now()});c.next++;save()};
+$('undo').onclick=()=>{if(!last||last.i!==cur)return alert('Nothing to undo.');sets[cur].spots=JSON.parse(last.spots);sets[cur].next=last.next;last=null;save()};
+$('restart').onclick=()=>{if(sets[cur]&&confirm('Start again at shift 1?')){snap();sets[cur].next=0;save()}};
+$('clear').onclick=()=>{if(sets[cur]&&confirm('Delete all shift numbers for "'+sets[cur].name+'"?')){snap();sets[cur].spots=[];sets[cur].next=0;save()}};
+$('follow').onclick=()=>{follow=!follow;$('follow').textContent='Follow: '+(follow?'on':'off');if(follow&&pos)map.setView(pos.p,18)};
+map.on('dragstart',()=>{follow=false;$('follow').textContent='Follow: off'});
+
+const g0=get('geo',null),i0=get('img',null);if(i0)showImg(i0,true);if(g0)showGeo(g0,true);choose(cur);
+let first=true,watch=null;
+function onPos(e){const c=e.coords;pos={p:[c.latitude,c.longitude],acc:c.accuracy};
+ if(trace&&c.accuracy<15){const l=trace[trace.length-1];
+  if(Math.hypot((pos.p[0]-l[0])*M,(pos.p[1]-l[1])*M*Math.cos(l[0]*Math.PI/180))>4){trace.push(pos.p);draw()}}
+ if(c.speed>1&&c.heading!=null)heading=c.heading;
+ if(!me)me=L.circleMarker(pos.p,{radius:11,color:'#fff',fillColor:'#f30',fillOpacity:1}).addTo(map);else me.setLatLng(pos.p);
+ if(follow){map.setView(pos.p,first&&!rough()?18:map.getZoom(),{animate:false});if(!rough())first=false}guide()}
+function onErr(e){pos=null;
+ gpsMsg=(!window.isSecureContext||location.protocol==='file:'?'Location blocked: open this from an https web link, not as a file.':
+  e.code===1?'Location is blocked. iPad Settings > Privacy & Security > Location Services: turn it on, then Safari Websites > While Using the App, Precise Location on. Then close and reopen this app.':
+  e.code===3?'GPS timed out. Move into open sky.':'iPad cannot get a position. Move into open sky.')+' Tap here to try again.';guide()}
+function startGPS(){if(!navigator.geolocation){gpsMsg='This browser has no location feature.';return guide()}
+ if(watch!=null)navigator.geolocation.clearWatch(watch);
+ watch=navigator.geolocation.watchPosition(onPos,onErr,{enableHighAccuracy:true,maximumAge:1000})}
+$('guide').onclick=()=>{if(!pos){gpsMsg='Waiting for GPS';guide();startGPS()}};
+startGPS();
+// ask the iPad not to clear saved lines and shift numbers
+navigator.storage?.persist?.().catch(()=>{});
+navigator.wakeLock?.request('screen').catch(()=>{});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)navigator.wakeLock?.request('screen').catch(()=>{})});
+
+// ---- Online backup (Supabase). The iPad's own copy is always used first; this copies it online when there is signal.
+// These two values are meant to be public: the database only lets a signed-in user see their own rows.
+const DB='https://kvttwjlmrjmuuscmirgv.supabase.co',KEY='sb_publishable_V6WprzMylp38wuROVsq1Eg_wAMAOSXB';
+let syncing=false;
+const local=()=>({sets:get('sets',[]),geo:get('geo',null),img:get('img',null)});
+const hash=d=>{const t=JSON.stringify(d);let h=5381;for(let i=0;i<t.length;i++)h=(h*33^t.charCodeAt(i))|0;return t.length+':'+h};
+const empty=d=>!d.sets.length&&!d.geo&&!d.img;
+const label=t=>$('cloud').textContent=t;
+async function api(path,opts={},token){const r=await fetch(DB+path,{...opts,headers:{apikey:KEY,'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...opts.headers}});
+ const t=await r.text(),j=t?JSON.parse(t):null;if(!r.ok)throw Object.assign(new Error(j?.msg||j?.error_description||j?.message||'Error '+r.status),{status:r.status});return j}
+function keepAuth(j){put('auth',{access:j.access_token,refresh:j.refresh_token,until:Date.now()+j.expires_in*1000,user:j.user.id})}
+async function token(){let a=get('auth',null);if(!a)return null;
+ if(Date.now()>a.until-60000){try{keepAuth(await api('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:JSON.stringify({refresh_token:a.refresh})}))}
+  catch(e){if(e.status===400||e.status===401){localStorage.removeItem('auth');return null}throw e}a=get('auth')}
+ return a.access}
+// replace the iPad's copy with the online one, keeping the old one under 'backup'
+function takeOnline(row){if(!empty(local()))put('backup',local());
+ for(const k of['sets','geo','img'])put(k,row[k]);
+ sets=get('sets',[]);last=null;const g=get('geo',null),i=get('img',null);
+ if(overlay){map.removeLayer(overlay);overlay=null}if(paddocks){map.removeLayer(paddocks);paddocks=null}
+ if(i)showImg(i,!g);if(g)showGeo(g,true);choose(cur);
+ put('sync',{at:row.updated_at,hash:hash(local())})}
+async function sync(){if(syncing||trace)return;if(!get('auth',null))return label('Online backup: sign in');
+ syncing=true;
+ try{const t=await token();if(!t){label('Online backup: sign in');return}
+  const sy=get('sync',{}),head=(await api('/rest/v1/farm_state?select=updated_at',{},t))[0];
+  const d=local(),h=hash(d),changed=h!==sy.hash,remote=head&&head.updated_at!==sy.at;
+  let download=remote&&(!changed||empty(d));
+  if(remote&&!download){const full=(await api('/rest/v1/farm_state?select=*',{},t))[0];
+   if(hash({sets:full.sets,geo:full.geo,img:full.img})===h){put('sync',{at:full.updated_at,hash:h});label('Saved online ✓');return}
+   if(confirm('The online copy is different from this iPad.\n\nOK = use the ONLINE copy\nCancel = keep THIS IPAD\'s copy and save it online'))download=true}
+  if(download){const full=(await api('/rest/v1/farm_state?select=*',{},t))[0];
+   if(hash(local())===h&&!trace)takeOnline(full)}
+  else if(!head){if(!empty(d)){const[row]=await api('/rest/v1/farm_state?select=updated_at',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(d)},t);put('sync',{at:row.updated_at,hash:h})}}
+  else if(changed||remote){const[row]=await api('/rest/v1/farm_state?select=updated_at&updated_at=eq.'+encodeURIComponent(head.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify(d)},t);
+   if(!row)return;put('sync',{at:row.updated_at,hash:h})}
+  label('Saved online ✓')}
+ catch(e){label('Not backed up yet (will retry)')}
+ finally{syncing=false}}
+$('cloud').onclick=()=>{if(!get('auth',null))return $('signin').style.display='block';
+ if(confirm('Sign out of online backup? Your data stays on this iPad.')){localStorage.removeItem('auth');sync()}};
+$('cancel').onclick=()=>$('signin').style.display='none';
+$('form').onsubmit=async e=>{e.preventDefault();
+ try{const j=await api('/auth/v1/token?grant_type=password',{method:'POST',body:JSON.stringify({email:$('email').value.trim(),password:$('pass').value})});
+  if(get('owner',null)!==j.user.id){localStorage.removeItem('sync');put('owner',j.user.id)}
+  keepAuth(j);$('pass').value='';$('signin').style.display='none';label('Saving…');sync()}
+ catch(err){alert('Could not sign in: '+(err.status?err.message:'no signal'))}};
+sync();setInterval(sync,15000);addEventListener('online',sync);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
+</script></body></html>
