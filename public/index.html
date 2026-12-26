@@ -4,13 +4,19 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
 html,body{margin:0;height:100%;font-family:-apple-system,sans-serif;background:#000}
-body{display:flex;flex-direction:column}#map{flex:1}
+body{display:flex;flex-direction:column}
 #guide{color:#fff;font-size:44px;font-weight:700;text-align:center;padding:8px}
 #guide.on{background:#157f3b}
 #bar{display:flex;flex-wrap:wrap;gap:6px;padding:6px}
 button{flex:1;font-size:19px;padding:14px 8px;border:0;border-radius:8px}
 #img{display:none;position:fixed;inset:0;z-index:2000;background:#000;overflow:auto;color:#fff}
 #img img{width:100%}
+#view{flex:1;position:relative;overflow:hidden;min-height:0}#map{position:absolute;inset:0}
+.up{display:inline-block;transform:rotate(var(--h,0deg))}
+.three{perspective:900px;perspective-origin:50% 72%}.three #map{inset:auto;pointer-events:none;transition:transform .6s linear}
+.three .leaflet-control-zoom{display:none}
+.driving #sets,.driving #new,.driving #del,.driving #load,.driving #split,.driving #a,.driving #b,.driving #curve,.driving #restart,.driving #clear,.driving #follow,.driving #cloud{display:none}
+.driving #done{flex:3;padding:26px 8px;font-size:28px}.three .leaflet-tooltip{background:none;border:0;box-shadow:none;color:#fff;text-shadow:0 0 3px #000,0 0 3px #000;font-size:18px}.three .leaflet-tooltip:before{display:none}
 #editbar{display:none;color:#fff;text-align:center;padding:6px}#editmsg{font-size:24px;font-weight:700;padding:6px}
 #editbar div+div{display:flex;gap:6px}
 .signin{display:none;position:fixed;inset:0;z-index:3000;background:#000d;padding:16px}
@@ -18,13 +24,13 @@ button{flex:1;font-size:19px;padding:14px 8px;border:0;border-radius:8px}
 .signin input{font-size:20px;padding:12px}.signin button{background:#ddd;flex:none}
 .pad{font-size:13px;font-weight:700;padding:1px 4px}.far .pad{display:none}
 </style></head><body>
-<div id="next" style="color:#ffd400;font-size:30px;font-weight:700;text-align:center;padding:4px"></div><div id="guide">Set A, then B</div><div id="editbar"><div id="editmsg"></div><div><button id="cut">Cut</button><button id="back">Undo point</button><button id="join" hidden>Join back</button><button id="stop">Cancel</button></div></div><div id="map"></div>
+<div id="next" style="color:#ffd400;font-size:30px;font-weight:700;text-align:center;padding:4px"></div><div id="guide">Set A, then B</div><div id="editbar"><div id="editmsg"></div><div><button id="cut">Cut</button><button id="back">Undo point</button><button id="join" hidden>Join back</button><button id="stop">Cancel</button></div></div><div id="view"><div id="map"></div></div>
 <div id="bar">
 <select id="sets" style="flex:1 1 100%;font-size:20px;padding:10px"></select>
 <div id="tabs" style="display:flex;gap:6px;flex:1 1 100%"></div>
 <button id="new">New paddock</button><button id="del">Delete K-Line</button>
 <button id="load">Load map</button><button id="split">Split paddock</button><button id="a">Set A</button><button id="b">Set B</button>
-<button id="curve">Trace curve</button><button id="done">Pod shifted</button><button id="undo">Undo shift</button><button id="restart">Back to 1</button><button id="clear">Clear numbers</button><button id="follow">Follow: on</button><button id="cloud">Online backup: sign in</button>
+<button id="curve">Trace curve</button><button id="done">Pod shifted</button><button id="undo">Undo shift</button><button id="restart">Back to 1</button><button id="clear">Clear numbers</button><button id="follow">Follow: on</button><button id="tilt">3D view: off</button><button id="cloud">Online backup: sign in</button>
 </div>
 <input type="file" id="file" accept=".zip,.kml,.geojson,.json,image/*" hidden>
 <div id="img"><p id="msg"></p><img id="pic"></div>
@@ -45,8 +51,10 @@ let sets=get('sets',[]),cur=get('cur',0),A=null,B=null,last=null,pos=null,headin
 const zoomNames=()=>map.getContainer().classList.toggle('far',map.getZoom()<15);map.on('zoomend',zoomNames);zoomNames();
 const lines=L.layerGroup().addTo(map),marks=L.layerGroup().addTo(map),arrow=L.polyline([],{color:'#ffd400',weight:4,dashArray:'8 8'}).addTo(map);
 
+// label text that stays the right way up when the 3D view turns the map
+function upText(t){const e=document.createElement('span');e.className='up';e.textContent=t;return e}
 function showGeo(g,fit){if(paddocks)map.removeLayer(paddocks);
- paddocks=L.geoJSON(g,{style:{color:'#ffd400',weight:3,fill:false},onEachFeature:(f,l)=>{const q=f.properties||{},ks=Object.keys(q).filter(k=>q[k]),key=ks.find(k=>/nam|label/i.test(k))||ks.find(k=>/paddock/i.test(k)&&!/id$/i.test(k)),n=key&&q[key];if(n)l.bindTooltip(document.createTextNode(n),{permanent:true,direction:'center',className:'pad'})}}).addTo(map);
+ paddocks=L.geoJSON(g,{style:{color:'#ffd400',weight:3,fill:false},onEachFeature:(f,l)=>{const q=f.properties||{},ks=Object.keys(q).filter(k=>q[k]),key=ks.find(k=>/nam|label/i.test(k))||ks.find(k=>/paddock/i.test(k)&&!/id$/i.test(k)),n=key&&q[key];if(n)l.bindTooltip(upText(n),{permanent:true,direction:'center',className:'pad'})}}).addTo(map);
  if(fit&&paddocks.getBounds().isValid())map.fitBounds(paddocks.getBounds())}
 function showImg(o,fit){if(overlay)map.removeLayer(overlay);overlay=L.imageOverlay(o.src,o.bounds,{opacity:.85}).addTo(map);if(fit)map.fitBounds(o.bounds)}
 function kml(text){const d=new DOMParser().parseFromString(text,'text/xml'),features=[];
@@ -56,7 +64,7 @@ function kml(text){const d=new DOMParser().parseFromString(text,'text/xml'),feat
    features.push({type:'Feature',properties:{name},geometry:s.tagName==='Polygon'?{type:'Polygon',coordinates:[pts(c)]}:{type:'LineString',coordinates:pts(c)}})})});
  return{type:'FeatureCollection',features}}
 
-$('load').onclick=()=>{if(keepSplits())$('file').click()};
+$('load').onclick=()=>{set3d(false);if(keepSplits())$('file').click()};
 $('file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
  if(f.type.startsWith('image/'))return align(f);
  if(/\.zip$/i.test(f.name)){try{let g=await shp(await f.arrayBuffer());
@@ -93,7 +101,7 @@ function unit(){const[x,y]=xy(B),n=Math.hypot(x,y);return[x/n,y/n]}
 function draw(){lines.clearLayers();marks.clearLayers();
  sets.forEach(x=>{if(x!==sets[cur]&&sets[cur]&&pad(x)===pad(sets[cur]))(x.spots||[]).forEach(o=>L.circleMarker(o.p,{radius:4,color:'#aaa',interactive:false}).addTo(marks))});
  const c=sets[cur];(c?.spots||[]).forEach((x,i)=>L.circleMarker(x.p,{radius:8,color:'#fff',fillColor:i===c.next?'#ffd400':'#1e90ff',fillOpacity:1})
-  .bindTooltip((i+1)+(x.t?' · '+new Date(x.t).toLocaleDateString('en-NZ',{day:'numeric',month:'short'}):''),{permanent:true}).addTo(marks));
+  .bindTooltip(upText((i+1)+(x.t?' · '+new Date(x.t).toLocaleDateString('en-NZ',{day:'numeric',month:'short'}):'')),{permanent:true}).addTo(marks));
  if(trace&&trace.length>1)L.polyline(trace,{color:'#f0f',weight:4}).addTo(lines);
  if(path)return drawCurve();
  if(!A)return;L.circleMarker(A,{color:'#f00'}).addTo(lines);if(!B)return;
@@ -140,7 +148,7 @@ function tabs(){const t=$('tabs');t.textContent='';if(!sets[cur])return;
   b.textContent=x.name.replace(pad(x)+' - ','')+': next '+((x.next||0)+1);
   if(i===cur)b.style.background='#ffd400';b.disabled=!!trace;b.onclick=()=>choose(i);t.appendChild(b)})}
 $('new').onclick=newSet;
-$('sets').onchange=e=>{choose(+e.target.value);if(A&&B){follow=false;$('follow').textContent='Follow: off';map.setView(A,17)}};
+$('sets').onchange=e=>{set3d(false);choose(+e.target.value);if(A&&B){follow=false;$('follow').textContent='Follow: off';map.setView(A,17)}};
 $('del').onclick=()=>{if(sets.length&&confirm('Delete "'+sets[cur].name+'"?')){sets.splice(cur,1);last=null;choose(0)}};
 function setPoint(which){
  if(trace)return alert('Stop the trace first.');if(!goodFix())return;
@@ -165,7 +173,7 @@ $('done').onclick=()=>{if(!goodFix())return;if(!sets.length)newSet();if(!sets.le
 $('undo').onclick=()=>{if(!last||last.i!==cur)return alert('Nothing to undo.');sets[cur].spots=JSON.parse(last.spots);sets[cur].next=last.next;last=null;save()};
 $('restart').onclick=()=>{if(sets[cur]&&confirm('Start again at shift 1?')){snap();sets[cur].next=0;save()}};
 $('clear').onclick=()=>{if(sets[cur]&&confirm('Delete all shift numbers for "'+sets[cur].name+'"?')){snap();sets[cur].spots=[];sets[cur].next=0;save()}};
-$('follow').onclick=()=>{follow=!follow;$('follow').textContent='Follow: '+(follow?'on':'off');if(follow&&pos)map.setView(pos.p,18)};
+$('follow').onclick=()=>{set3d(false);follow=!follow;$('follow').textContent='Follow: '+(follow?'on':'off');if(follow&&pos)map.setView(pos.p,18)};
 map.on('dragstart',()=>{follow=false;$('follow').textContent='Follow: off'});
 
 const g0=get('geo',null),i0=get('img',null);if(i0)showImg(i0,true);if(g0)showGeo(g0,true);choose(cur);
@@ -173,7 +181,7 @@ let first=true,watch=null;
 function onPos(e){const c=e.coords;pos={p:[c.latitude,c.longitude],acc:c.accuracy};
  if(trace&&c.accuracy<15){const l=trace[trace.length-1];
   if(Math.hypot((pos.p[0]-l[0])*M,(pos.p[1]-l[1])*M*Math.cos(l[0]*Math.PI/180))>4){trace.push(pos.p);draw()}}
- if(c.speed>1&&c.heading!=null)heading=c.heading;
+ if(c.speed>1&&c.heading!=null){heading=c.heading;turn()}
  if(!me)me=L.circleMarker(pos.p,{radius:11,color:'#fff',fillColor:'#f30',fillOpacity:1}).addTo(map);else me.setLatLng(pos.p);
  if(follow){map.setView(pos.p,first&&!rough()?18:map.getZoom(),{animate:false});if(!rough())first=false}guide()}
 function onErr(e){pos=null;
@@ -222,7 +230,7 @@ function editMode(on){edit=on?{i:null,pts:[]}:null;$('editbar').style.display=on
  $('next').hidden=$('guide').hidden=on;map.doubleClickZoom[on?'disable':'enable']();map.invalidateSize();drawCut()}
 function saveMap(g){put('geo',g);showGeo(g,false)}
 $('split').onclick=()=>{if(trace)return alert('Stop the trace first.');if(!get('geo',null))return alert('Load your paddock map first.');
- follow=false;$('follow').textContent='Follow: off';editMode(true)};
+ set3d(false);follow=false;$('follow').textContent='Follow: off';editMode(true)};
 map.on('click',e=>{if(!edit)return;const p=[e.latlng.lng,e.latlng.lat];
  if(edit.i==null){const i=get('geo').features.findIndex(f=>polys(f.geometry).some(r=>inPoly(p,r)));if(i<0)return;edit.i=i}else edit.pts.push(p);drawCut()});
 $('back').onclick=()=>{edit.pts.pop();drawCut()};
@@ -245,6 +253,24 @@ $('join').onclick=()=>{const g=get('geo'),orig=g.features[edit.i].properties.ori
  g.features=g.features.filter(f=>!(f.properties?.orig&&JSON.stringify(f.properties.orig.geometry)===id));g.features.push(orig);saveMap(g);editMode(false)};
 // loading a new map replaces the old one, splits and all, so check first
 const keepSplits=()=>!get('geo',null)?.features?.some(f=>f.properties?.orig)||confirm('Loading a new map removes your paddock splits. Carry on?');
+
+// ---- 3D driving view: the map tilts, and turns so the way you're riding is up ----
+// Tapping and dragging the map don't work while it's tilted, so it's for riding only.
+let three=false,angle=0;
+function turn(){if(!three)return;if(heading!=null)angle+=((heading-angle)%360+540)%360-180;
+ $('map').style.transform='rotateX(52deg) rotateZ('+(-angle)+'deg)';$('view').style.setProperty('--h',angle+'deg')}
+function size3d(){const v=$('view'),m=$('map').style;
+ if(three){const s=Math.min(2600,3*Math.max(v.clientWidth,v.clientHeight));
+  Object.assign(m,{width:s+'px',height:s+'px',left:(v.clientWidth-s)/2+'px',top:(v.clientHeight*.72-s/2)+'px'})}
+ else Object.assign(m,{width:'',height:'',left:'',top:'',transform:''});
+ map.invalidateSize({animate:false});turn()}
+function set3d(on){if(on===three)return;three=on;$('view').classList.toggle('three',on);document.body.classList.toggle('driving',on);$('tilt').textContent='3D view: '+(on?'on':'off');
+ if(on){follow=true;$('follow').textContent='Follow: on'}else $('view').style.setProperty('--h','0deg');
+ size3d();if(pos)map.setView(pos.p,18,{animate:false})}
+$('tilt').onclick=()=>set3d(!three);
+addEventListener('resize',()=>{if(three)size3d()});
+// the guidance text changes height, which changes the room left for the map
+new ResizeObserver(()=>{if(three)size3d();else map.invalidateSize()}).observe($('view'));
 
 // ---- Online backup (Supabase). The iPad's own copy is always used first; this copies it online when there is signal.
 // These two values are meant to be public: the database only lets a signed-in user see their own rows.
