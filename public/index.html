@@ -11,17 +11,19 @@ body{display:flex;flex-direction:column}#map{flex:1}
 button{flex:1;font-size:19px;padding:14px 8px;border:0;border-radius:8px}
 #img{display:none;position:fixed;inset:0;z-index:2000;background:#000;overflow:auto;color:#fff}
 #img img{width:100%}
+#editbar{display:none;color:#fff;text-align:center;padding:6px}#editmsg{font-size:24px;font-weight:700;padding:6px}
+#editbar div+div{display:flex;gap:6px}
 .signin{display:none;position:fixed;inset:0;z-index:3000;background:#000d;padding:16px}
 .signin form{max-width:420px;margin:40px auto;background:#fff;padding:16px;border-radius:10px;display:flex;flex-direction:column;gap:10px}
 .signin input{font-size:20px;padding:12px}.signin button{background:#ddd;flex:none}
 .pad{font-size:13px;font-weight:700;padding:1px 4px}.far .pad{display:none}
 </style></head><body>
-<div id="next" style="color:#ffd400;font-size:30px;font-weight:700;text-align:center;padding:4px"></div><div id="guide">Set A, then B</div><div id="map"></div>
+<div id="next" style="color:#ffd400;font-size:30px;font-weight:700;text-align:center;padding:4px"></div><div id="guide">Set A, then B</div><div id="editbar"><div id="editmsg"></div><div><button id="cut">Cut</button><button id="back">Undo point</button><button id="join" hidden>Join back</button><button id="stop">Cancel</button></div></div><div id="map"></div>
 <div id="bar">
 <select id="sets" style="flex:1 1 100%;font-size:20px;padding:10px"></select>
 <div id="tabs" style="display:flex;gap:6px;flex:1 1 100%"></div>
 <button id="new">New paddock</button><button id="del">Delete K-Line</button>
-<button id="load">Load map</button><button id="a">Set A</button><button id="b">Set B</button>
+<button id="load">Load map</button><button id="split">Split paddock</button><button id="a">Set A</button><button id="b">Set B</button>
 <button id="curve">Trace curve</button><button id="done">Pod shifted</button><button id="undo">Undo shift</button><button id="restart">Back to 1</button><button id="clear">Clear numbers</button><button id="follow">Follow: on</button><button id="cloud">Online backup: sign in</button>
 </div>
 <input type="file" id="file" accept=".zip,.kml,.geojson,.json,image/*" hidden>
@@ -54,7 +56,7 @@ function kml(text){const d=new DOMParser().parseFromString(text,'text/xml'),feat
    features.push({type:'Feature',properties:{name},geometry:s.tagName==='Polygon'?{type:'Polygon',coordinates:[pts(c)]}:{type:'LineString',coordinates:pts(c)}})})});
  return{type:'FeatureCollection',features}}
 
-$('load').onclick=()=>$('file').click();
+$('load').onclick=()=>{if(keepSplits())$('file').click()};
 $('file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f)return;
  if(f.type.startsWith('image/'))return align(f);
  if(/\.zip$/i.test(f.name)){try{let g=await shp(await f.arrayBuffer());
@@ -188,6 +190,62 @@ navigator.storage?.persist?.().catch(()=>{});
 navigator.wakeLock?.request('screen').catch(()=>{});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)navigator.wakeLock?.request('screen').catch(()=>{})});
 
+// ---- Split paddocks into K-Line blocks ----
+// A block remembers the paddock it came from (properties.orig), so it can be joined back.
+let edit=null; // {i: chosen paddock, pts: cut line as [lng,lat]}
+const cutLayer=L.layerGroup().addTo(map);
+const polys=g=>g.type==='Polygon'?[g.coordinates]:g.type==='MultiPolygon'?g.coordinates:[];
+function inRing([x,y],r){let c=false;for(let i=0,j=r.length-1;i<r.length;j=i++){const[ax,ay]=r[i],[bx,by]=r[j];if((ay>y)!==(by>y)&&x<(bx-ax)*(y-ay)/(by-ay)+ax)c=!c}return c}
+const inPoly=(p,rings)=>inRing(p,rings[0])&&!rings.slice(1).some(h=>inRing(p,h));
+// every place the cut line crosses a ring, in order along the cut
+function crossings(line,ring){const out=[];for(let i=0;i<line.length-1;i++)for(let j=0;j<ring.length-1;j++){
+ const[px,py]=line[i],[qx,qy]=ring[j],rx=line[i+1][0]-px,ry=line[i+1][1]-py,sx=ring[j+1][0]-qx,sy=ring[j+1][1]-qy,d=rx*sy-ry*sx;if(!d)continue;
+ const t=((qx-px)*sy-(qy-py)*sx)/d,u=((qx-px)*ry-(qy-py)*rx)/d;
+ if(t>=0&&t<1&&u>=0&&u<1)out.push({i,t,j,u,p:[px+t*rx,py+t*ry]})}
+ return out.sort((a,b)=>a.i-b.i||a.t-b.t)}
+// cut one polygon (outer ring + holes) in two, or null if the line doesn't go cleanly across it
+function splitPoly(rings,line){const ring=rings[0],x=crossings(line,ring);
+ if(x.length!==2||rings.slice(1).some(h=>crossings(line,h).length))return null;
+ const[a,b]=x,n=ring.length-1,path=[a.p,...line.slice(a.i+1,b.i+1),b.p];
+ // boundary points met going forward from one crossing to the other
+ const walk=(f,t)=>{const out=[];if(f.j===t.j&&t.u>f.u)return out;let j=f.j;do{j=(j+1)%n;out.push(ring[j])}while(j!==t.j);return out};
+ return[[...path,...walk(b,a),a.p],[...path.slice().reverse(),...walk(a,b),b.p]].map(r=>[r,...rings.slice(1).filter(h=>inRing(h[0],r))])}
+const nameOf=f=>{const q=f.properties||{},ks=Object.keys(q).filter(k=>q[k]&&typeof q[k]==='string'),k=ks.find(k=>/nam|label/i.test(k))||ks.find(k=>/paddock/i.test(k)&&!/id$/i.test(k));return k?q[k]:'Paddock'};
+function drawCut(){cutLayer.clearLayers();if(!edit)return;const g=get('geo'),f=edit.i!=null&&g.features[edit.i];
+ if(f)L.geoJSON(f,{style:{color:'#0ff',weight:6,fill:false},interactive:false}).addTo(cutLayer);
+ const pts=edit.pts.map(p=>[p[1],p[0]]);if(pts.length>1)L.polyline(pts,{color:'#f0f',weight:4,interactive:false}).addTo(cutLayer);
+ pts.forEach(p=>L.circleMarker(p,{radius:7,color:'#f0f',fillOpacity:1,interactive:false}).addTo(cutLayer));
+ $('editmsg').textContent=!f?'Tap inside the paddock you want to split':
+  edit.pts.length<2?'Splitting '+nameOf(f)+': tap OUTSIDE one side, then OUTSIDE the other side':'Add more taps for a bend, or tap Cut';
+ $('cut').disabled=edit.pts.length<2;$('back').disabled=!edit.pts.length;$('join').hidden=!f?.properties?.orig}
+function editMode(on){edit=on?{i:null,pts:[]}:null;$('editbar').style.display=on?'block':'none';$('bar').style.display=on?'none':'flex';
+ $('next').hidden=$('guide').hidden=on;map.doubleClickZoom[on?'disable':'enable']();map.invalidateSize();drawCut()}
+function saveMap(g){put('geo',g);showGeo(g,false)}
+$('split').onclick=()=>{if(trace)return alert('Stop the trace first.');if(!get('geo',null))return alert('Load your paddock map first.');
+ follow=false;$('follow').textContent='Follow: off';editMode(true)};
+map.on('click',e=>{if(!edit)return;const p=[e.latlng.lng,e.latlng.lat];
+ if(edit.i==null){const i=get('geo').features.findIndex(f=>polys(f.geometry).some(r=>inPoly(p,r)));if(i<0)return;edit.i=i}else edit.pts.push(p);drawCut()});
+$('back').onclick=()=>{edit.pts.pop();drawCut()};
+$('stop').onclick=()=>editMode(false);
+$('cut').onclick=()=>{const g=get('geo'),f=g.features[edit.i],all=polys(f.geometry);
+ const hits=all.map((r,k)=>({k,halves:splitPoly(r,edit.pts)})).filter(h=>h.halves);
+ if(hits.length!==1)return alert('That line needs to start outside the paddock, go right across it once, and end outside. Undo a point or tap Cancel and try again.');
+ const{k,halves}=hits[0],old=nameOf(f),blocks=[];
+ // name them as they look on screen (map is north-up): left then right, or top then bottom
+ const mid=r=>{const xs=r[0].map(q=>q[0]),ys=r[0].map(q=>q[1]);return[(Math.min(...xs)+Math.max(...xs))/2,(Math.min(...ys)+Math.max(...ys))/2]};
+ const[m0,m1]=halves.map(mid),across=Math.abs(m0[0]-m1[0])*Math.cos(m0[1]*Math.PI/180)>Math.abs(m0[1]-m1[1]);
+ if(across?m0[0]>m1[0]:m0[1]<m1[1])halves.reverse();
+ for(const[n,rings]of halves.entries()){const name=prompt('Name for the '+(across?['LEFT','RIGHT']:['TOP','BOTTOM'])[n]+' block',old+' '+'AB'[n]);if(name===null)return;
+  // other separate pieces of the same paddock stay with the first block
+  const parts=n?[rings]:[rings,...all.filter((_,m)=>m!==k)];
+  blocks.push({type:'Feature',properties:{name:name.trim()||old+' '+'AB'[n],orig:f.properties?.orig??f},geometry:parts.length>1?{type:'MultiPolygon',coordinates:parts}:{type:'Polygon',coordinates:rings}})}
+ g.features.splice(edit.i,1,...blocks);saveMap(g);editMode(false)};
+$('join').onclick=()=>{const g=get('geo'),orig=g.features[edit.i].properties.orig,id=JSON.stringify(orig.geometry);
+ if(!confirm('Join all the blocks back into '+nameOf(orig)+'?'))return;
+ g.features=g.features.filter(f=>!(f.properties?.orig&&JSON.stringify(f.properties.orig.geometry)===id));g.features.push(orig);saveMap(g);editMode(false)};
+// loading a new map replaces the old one, splits and all, so check first
+const keepSplits=()=>!get('geo',null)?.features?.some(f=>f.properties?.orig)||confirm('Loading a new map removes your paddock splits. Carry on?');
+
 // ---- Online backup (Supabase). The iPad's own copy is always used first; this copies it online when there is signal.
 // These two values are meant to be public: the database only lets a signed-in user see their own rows.
 const DB='https://kvttwjlmrjmuuscmirgv.supabase.co',KEY='sb_publishable_V6WprzMylp38wuROVsq1Eg_wAMAOSXB';
@@ -210,7 +268,7 @@ function takeOnline(row){if(!empty(local()))put('backup',local());
  if(overlay){map.removeLayer(overlay);overlay=null}if(paddocks){map.removeLayer(paddocks);paddocks=null}
  if(i)showImg(i,!g);if(g)showGeo(g,true);choose(cur);
  put('sync',{at:row.updated_at,hash:hash(local())})}
-async function sync(){if(syncing||trace)return;if(!get('auth',null))return label('Online backup: sign in');
+async function sync(){if(syncing||trace||edit)return;if(!get('auth',null))return label('Online backup: sign in');
  syncing=true;
  try{const t=await token();if(!t){label('Online backup: sign in');return}
   const sy=get('sync',{}),head=(await api('/rest/v1/farm_state?select=updated_at',{},t))[0];
@@ -220,7 +278,7 @@ async function sync(){if(syncing||trace)return;if(!get('auth',null))return label
    if(hash({sets:full.sets,geo:full.geo,img:full.img})===h){put('sync',{at:full.updated_at,hash:h});label('Saved online ✓');return}
    if(confirm('The online copy is different from this iPad.\n\nOK = use the ONLINE copy\nCancel = keep THIS IPAD\'s copy and save it online'))download=true}
   if(download){const full=(await api('/rest/v1/farm_state?select=*',{},t))[0];
-   if(hash(local())===h&&!trace)takeOnline(full)}
+   if(hash(local())===h&&!trace&&!edit)takeOnline(full)}
   else if(!head){if(!empty(d)){const[row]=await api('/rest/v1/farm_state?select=updated_at',{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(d)},t);put('sync',{at:row.updated_at,hash:h})}}
   else if(changed||remote){const[row]=await api('/rest/v1/farm_state?select=updated_at&updated_at=eq.'+encodeURIComponent(head.updated_at),{method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify(d)},t);
    if(!row)return;put('sync',{at:row.updated_at,hash:h})}
