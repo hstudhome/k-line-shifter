@@ -39,7 +39,7 @@ button{flex:1;font-size:19px;padding:14px 8px;border:0;border-radius:8px}
 
 </div>
 <input type="file" id="file" accept=".zip,.kml,.geojson,.json,image/*" hidden>
-<div id="menu"><div class="box"><b>Set up a line</b><div><button id="a">Set A</button><button id="b">Set B</button><button id="curve">Trace curve</button></div><b>Paddocks and map</b><div><button id="new">New paddock</button><button id="split">Split paddock</button><button id="load">Load map</button></div><b>Shift numbers</b><div><button id="restart">Back to 1</button><button id="clear">Clear numbers</button><button id="del">Delete K-Line</button></div><b>Online</b><div><button id="cloud">Online backup: sign in</button></div><button id="close">Close</button></div></div>
+<div id="menu"><div class="box"><b>Set up a line</b><div><button id="a">Set A</button><button id="b">Set B</button><button id="curve">Trace curve</button><button id="rename">Name line</button></div><b>Paddocks and map</b><div><button id="new">New paddock</button><button id="split">Split paddock</button><button id="load">Load map</button></div><b>Shift numbers</b><div><button id="restart">Back to 1</button><button id="clear">Clear numbers</button><button id="del">Delete K-Line</button></div><b>Online</b><div><button id="cloud">Online backup: sign in</button></div><button id="close">Close</button></div></div>
 <div id="img"><p id="msg"></p><img id="pic"></div>
 <div class="signin" id="signin"><form id="form"><b>Sign in to back up online</b>
 <input id="email" type="email" placeholder="Email" autocomplete="username" autocapitalize="off" required>
@@ -142,19 +142,24 @@ function guide(){showNext();tabs();const g=$('guide');g.className='';g.style.fon
  let right=off>0;
  if(heading!=null){const h=heading*Math.PI/180;if(Math.sin(h)*ux+Math.cos(h)*uy<0)right=!right}
  const ok=Math.abs(off)<2;if(ok)g.className='on';
- g.textContent=(ok?'ON LINE':(right?Math.abs(off).toFixed(0)+' m ▶':'◀ '+Math.abs(off).toFixed(0)+' m'))+'  (line '+k+', GPS ±'+Math.round(pos.acc)+' m)';}
+ g.textContent=(ok?'ON LINE':(right?Math.abs(off).toFixed(0)+' m ▶':'◀ '+Math.abs(off).toFixed(0)+' m'))+'  (pass '+k+', GPS ±'+Math.round(pos.acc)+' m)';}
 function choose(i){cur=Math.max(0,Math.min(i,sets.length-1));A=sets[cur]?.A??null;B=sets[cur]?.B??null;path=sets[cur]?.path??null;put('sets',sets);put('cur',cur);
  const m=$('sets');m.textContent='';if(!sets.length)m.add(new Option('No paddocks yet: tap New paddock',0));
  sets.forEach((x,n)=>m.add(new Option(x.name,n)));m.value=cur;draw();guide()}
 const pad=x=>x.paddock??x.name;
 function newSet(){const n=(prompt('Paddock name')||'').trim();if(!n)return;
  const c=+prompt('How many K-Lines in this paddock? (1, 2 or 3)','2');if(![1,2,3].includes(c))return alert('Enter 1, 2 or 3.');
- const first=sets.length;for(let i=1;i<=c;i++)sets.push({paddock:n,name:n+' - line '+i,A:null,B:null});choose(first)}
+ const first=sets.length;for(let i=1;i<=c;i++)sets.push({paddock:n,name:n+' - Line '+'ABC'[i-1],A:null,B:null});choose(first)}
 function tabs(){const t=$('tabs');t.textContent='';if(!sets[cur])return;
  sets.forEach((x,i)=>{if(pad(x)!==pad(sets[cur]))return;const b=document.createElement('button');
-  b.textContent=x.name.replace(pad(x)+' - ','')+': next '+((x.next||0)+1);
+  b.textContent=(lineName(x)||x.name)+': next '+((x.next||0)+1);
   if(i===cur)b.style.background='#ffd400';b.disabled=!!trace;b.onclick=()=>choose(i);t.appendChild(b)})}
 $('new').onclick=newSet;
+const lineName=x=>x.name.startsWith(pad(x)+' - ')?x.name.slice(pad(x).length+3):'';
+$('rename').onclick=()=>{const c=sets[cur];if(!c)return alert('Add a paddock first (New paddock).');
+ const n=(prompt('Name for this K-Line in '+pad(c),lineName(c))||'').trim();if(!n)return;
+ if(sets.some(x=>x!==c&&pad(x)===pad(c)&&lineName(x).toLowerCase()===n.toLowerCase()))return alert('Another line in this paddock is already called '+n+'.');
+ c.paddock=pad(c);c.name=c.paddock+' - '+n;choose(cur)};
 $('sets').onchange=e=>{set3d(false);choose(+e.target.value);if(A&&B){follow=false;$('follow').textContent='Follow: off';map.setView(A,17)}};
 $('del').onclick=()=>{if(sets.length&&confirm('Delete "'+sets[cur].name+'"?')){sets.splice(cur,1);last=null;choose(0)}};
 function setPoint(which){
