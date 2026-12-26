@@ -11,12 +11,17 @@ body{display:flex;flex-direction:column}
 button{flex:1;font-size:19px;padding:14px 8px;border:0;border-radius:8px}
 #img{display:none;position:fixed;inset:0;z-index:2000;background:#000;overflow:auto;color:#fff}
 #img img{width:100%}
+#done{flex:3!important;font-size:28px;padding:22px 8px}
+#menu{display:none;position:fixed;inset:0;z-index:2500;background:#000f;overflow:auto;padding:12px}
+#menu .box{max-width:640px;margin:0 auto;display:flex;flex-direction:column;gap:8px;color:#fff;font-size:20px}
+#menu .box div{display:flex;gap:8px}#menu button{padding:20px 8px}#menu .box>button{flex:none}
+#stoptrace,.tracing #gear{display:none}.tracing #stoptrace{display:block;background:#f0f;color:#fff}
 #view{flex:1;position:relative;overflow:hidden;min-height:0}#map{position:absolute;inset:0}
 .up{display:inline-block;transform:rotate(var(--h,0deg))}
 .three{perspective:900px;perspective-origin:50% 72%}.three #map{inset:auto;pointer-events:none;transition:transform .6s linear}
 .three .leaflet-control-zoom{display:none}
-.driving #sets,.driving #new,.driving #del,.driving #load,.driving #split,.driving #a,.driving #b,.driving #curve,.driving #restart,.driving #clear,.driving #follow,.driving #cloud{display:none}
-.driving #done{flex:3;padding:26px 8px;font-size:28px}.three .leaflet-tooltip{background:none;border:0;box-shadow:none;color:#fff;text-shadow:0 0 3px #000,0 0 3px #000;font-size:18px}.three .leaflet-tooltip:before{display:none}
+.driving #sets,.driving #follow,.driving #gear{display:none}
+.driving #done{padding:26px 8px}.three .leaflet-tooltip{background:none;border:0;box-shadow:none;color:#fff;text-shadow:0 0 3px #000,0 0 3px #000;font-size:18px}.three .leaflet-tooltip:before{display:none}
 #editbar{display:none;color:#fff;text-align:center;padding:6px}#editmsg{font-size:24px;font-weight:700;padding:6px}
 #editbar div+div{display:flex;gap:6px}
 .signin{display:none;position:fixed;inset:0;z-index:3000;background:#000d;padding:16px}
@@ -24,15 +29,17 @@ button{flex:1;font-size:19px;padding:14px 8px;border:0;border-radius:8px}
 .signin input{font-size:20px;padding:12px}.signin button{background:#ddd;flex:none}
 .pad{font-size:13px;font-weight:700;padding:1px 4px}.far .pad{display:none}
 </style></head><body>
-<div id="next" style="color:#ffd400;font-size:30px;font-weight:700;text-align:center;padding:4px"></div><div id="guide">Set A, then B</div><div id="editbar"><div id="editmsg"></div><div><button id="cut">Cut</button><button id="back">Undo point</button><button id="join" hidden>Join back</button><button id="stop">Cancel</button></div></div><div id="view"><div id="map"></div></div>
+<div id="next" style="color:#ffd400;font-size:30px;font-weight:700;text-align:center;padding:4px"></div><div id="guide"></div><div id="editbar"><div id="editmsg"></div><div><button id="cut">Cut</button><button id="back">Undo point</button><button id="join" hidden>Join back</button><button id="stop">Cancel</button></div></div><div id="view"><div id="map"></div></div>
 <div id="bar">
 <select id="sets" style="flex:1 1 100%;font-size:20px;padding:10px"></select>
 <div id="tabs" style="display:flex;gap:6px;flex:1 1 100%"></div>
-<button id="new">New paddock</button><button id="del">Delete K-Line</button>
-<button id="load">Load map</button><button id="split">Split paddock</button><button id="a">Set A</button><button id="b">Set B</button>
-<button id="curve">Trace curve</button><button id="done">Pod shifted</button><button id="undo">Undo shift</button><button id="restart">Back to 1</button><button id="clear">Clear numbers</button><button id="follow">Follow: on</button><button id="tilt">3D view: off</button><button id="cloud">Online backup: sign in</button>
+<button id="done">Pod shifted</button><button id="undo">Undo shift</button><button id="follow">Follow: on</button><button id="tilt">3D view: off</button><button id="gear">⚙ Settings</button><button id="stoptrace">Stop trace</button>
+
+
+
 </div>
 <input type="file" id="file" accept=".zip,.kml,.geojson,.json,image/*" hidden>
+<div id="menu"><div class="box"><b>Set up a line</b><div><button id="a">Set A</button><button id="b">Set B</button><button id="curve">Trace curve</button></div><b>Paddocks and map</b><div><button id="new">New paddock</button><button id="split">Split paddock</button><button id="load">Load map</button></div><b>Shift numbers</b><div><button id="restart">Back to 1</button><button id="clear">Clear numbers</button><button id="del">Delete K-Line</button></div><b>Online</b><div><button id="cloud">Online backup: sign in</button></div><button id="close">Close</button></div></div>
 <div id="img"><p id="msg"></p><img id="pic"></div>
 <div class="signin" id="signin"><form id="form"><b>Sign in to back up online</b>
 <input id="email" type="email" placeholder="Email" autocomplete="username" autocapitalize="off" required>
@@ -129,7 +136,7 @@ function guide(){showNext();tabs();const g=$('guide');g.className='';g.style.fon
  if(!pos){g.textContent=gpsMsg;return}
  if(rough()){g.style.fontSize='22px';g.textContent='GPS too rough (±'+Math.round(pos.acc)+' m). Wait in open sky. If it stays like this, check Precise Location is on.';return}
  if(trace){g.textContent='Tracing: ride the fence, then tap Stop';g.style.fontSize='28px';return}
- if(!path&&(!A||!B)){g.textContent=A?'Ride to the other end, Set B':'Set A, then B';return}
+ if(!path&&(!A||!B)){g.style.fontSize='28px';g.textContent=A?'Ride to the other end, then Settings > Set B':'To start a line: Settings > Set A';return}
  let ux,uy,d;if(path)({ux,uy,d}=nearest());else{[ux,uy]=unit();const[x,y]=xy(pos.p);d=ux*y-uy*x}
  const k=Math.round(d/SPACING),off=d-k*SPACING;
  let right=off>0;
@@ -271,6 +278,12 @@ $('tilt').onclick=()=>set3d(!three);
 addEventListener('resize',()=>{if(three)size3d()});
 // the guidance text changes height, which changes the room left for the map
 new ResizeObserver(()=>{if(three)size3d();else map.invalidateSize()}).observe($('view'));
+
+// ---- Settings screen: any button in it does its job and closes the screen ----
+$('gear').onclick=()=>$('menu').style.display='block';
+$('menu').addEventListener('click',e=>{if(e.target.closest('button'))$('menu').style.display='none'});
+$('curve').addEventListener('click',()=>document.body.classList.toggle('tracing',!!trace));
+$('stoptrace').onclick=()=>$('curve').click();
 
 // ---- Online backup (Supabase). The iPad's own copy is always used first; this copies it online when there is signal.
 // These two values are meant to be public: the database only lets a signed-in user see their own rows.
