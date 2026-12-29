@@ -127,7 +127,7 @@ function nearest(){const q=path.map(xy),[x,y]=xy(pos.p);let best;
 const metres=(a,b)=>Math.hypot((a[0]-b[0])*M,(a[1]-b[1])*M*Math.cos(a[0]*Math.PI/180));
 function showNext(){const c=sets[cur],p=plan(c),t=p?p[c.next||0]&&{p:p[c.next||0].line[0]}:c?.spots?.[c.next];
  arrow.setLatLngs(t&&pos?[pos.p,t.p]:[]);
- $('next').textContent=!c?'':p&&(c.next||0)>=p.length?'All '+p.length+' shifts done: Settings > Back to 1':'Next: shift '+((c.next||0)+1)+(p?' of '+p.length+(c.next?' · move '+c.step*SPACING+' m over':''):'')+(t?(pos?' · '+Math.round(metres(pos.p,t.p))+' m away':''):' (not marked yet)')}
+ $('next').textContent=!c?'':p&&(c.next||0)>=p.length?'All '+p.length+' shifts done: Settings > Back to 1':'Next: shift '+((c.next||0)+1)+(p?' of '+p.length+moveText(p,c.next||0):'')+(t?(pos?' · '+Math.round(metres(pos.p,t.p))+' m away':''):' (not marked yet)')}
 let gpsMsg='Waiting for GPS';
 const rough=()=>pos.acc>30;
 // true if it's OK to save the current position
@@ -296,8 +296,10 @@ $('curve').addEventListener('click',()=>document.body.classList.toggle('tracing'
 $('stoptrace').onclick=()=>$('curve').click();
 
 // ---- Which line to drive next (straight A-B lines) ----
-// Saved on each K-Line: pods (how many), step (1 single, 2 double, 3 triple shift), far (shift 1 is opposite A-B).
-// The K-Line lies along A-B. It starts 7 m in from the fence at the A end and is (pods - 1) x 15 m long.
+// Saved on each K-Line: pods (how many), far (shift 1 is opposite A-B).
+// The K-Line lies along A-B and is pods x 15 m long, starting at the fence at the A end.
+// A paddock twice that long is a double shift (two lengths end to end), three times is a triple.
+// At each spot across the paddock every length is done, then it moves 15 m over and comes back the other way.
 // Only that one line is drawn, not the pods.
 function paddockFor(c){const fs=get('geo',null)?.features||[],want=pad(c).trim().toLowerCase();
  const named=fs.find(f=>nameOf(f).trim().toLowerCase()===want);if(named)return named;
@@ -313,24 +315,31 @@ function plan(c){if(!c?.pods||path||!A||!B)return null;const f=paddockFor(c);if(
   at.sort((a,b)=>a-b);let best=null;for(let i=0;i+1<at.length;i+=2)if(!best||at[i+1]-at[i]>best[1]-best[0])best=[at[i],at[i+1]];return best&&best[1]-best[0]>=SPACING?best:null};
  const all=[];for(let k=0;k*SPACING<=Math.max(hi,-lo);k++){const d=side*k*SPACING,st=stretch(k?d:side*2);if(st)all.push({d,st})}
  if(c.far)all.reverse();
- return all.filter((_,i)=>i%c.step===0).map(({d,st})=>{const want=(c.pods-1)*SPACING,from=st[0]+7,to=Math.max(from,Math.min(from+want,st[1]));
-  return{d,line:[from,to].map(t=>ll(t*ux-d*uy,t*uy+d*ux)),len:want,short:Math.round(from+want-to)}})}
+ if(!all.length)return null;
+ const L=c.pods*SPACING,times=len=>Math.max(1,Math.round(len/L)),lens=all.map(r=>r.st[1]-r.st[0]).sort((a,b)=>a-b),
+  length=lens[lens.length>>1],most=times(length);
+ const shifts=[];all.forEach(({d,st},row)=>{const m=Math.min(most,times(st[1]-st[0]));
+  const parts=Array.from({length:m},(_,i)=>{const from=Math.max(st[0],Math.min(st[0]+i*L,st[1]-L)),to=Math.min(from+L,st[1]);
+   return{d,row,part:i+1,parts:m,from,line:[from,to].map(t=>ll(t*ux-d*uy,t*uy+d*ux)),len:L,short:Math.round(from+L-to)}});
+  shifts.push(...(row%2?parts.reverse():parts))});
+ return Object.assign(shifts,{paddockM:Math.round(length),most})}
+// what to do to get from the last shift to this one
+function moveText(p,n){const s=p[n],o=p[n-1];if(!s||!o)return'';return s.row!==o.row?' · move 15 m over':' · move '+Math.round(Math.abs(s.from-o.from))+' m along'}
+const shiftName=m=>['single','double','triple'][m-1]||m+' x';
 function drawPlan(){const c=sets[cur],n=c.next||0,s=plan(c)?.[n];if(!s)return;
  L.polyline(s.line,{color:'#000',weight:11,interactive:false}).addTo(lines);
  L.polyline(s.line,{color:'#ff8c00',weight:7,interactive:false}).addTo(lines);
  const end=(q,text,side)=>L.circleMarker(q,{radius:5,color:'#000',weight:2,fillColor:'#fff',fillOpacity:1,interactive:false}).bindTooltip(upText(text),{permanent:true,direction:side}).addTo(lines);
- end(s.line[0],'Start · shift '+(n+1),'bottom');
+ end(s.line[0],'Start · shift '+(n+1)+(s.parts>1?' · part '+s.part+' of '+s.parts:''),'bottom');
  end(s.line[1],s.short>0?'Fence: line is '+s.short+' m too long':'Stop · '+s.len+' m','top')}
 $('pods').onclick=()=>{const c=sets[cur];if(!c)return alert('Add a paddock first (New paddock).');
  const n=prompt('How many pods on '+(lineName(c)||c.name)+'?',c.pods||'');if(n===null)return;
  if(!(Number.isInteger(+n)&&+n>=1&&+n<=60))return alert('Enter a number of pods from 1 to 60.');
- const s=prompt('Type 1 for a single shift (15 m), 2 for double (30 m), 3 for triple (45 m)',c.step||1);if(s===null)return;
- if(!['1','2','3'].includes(s.trim()))return alert('Type 1, 2 or 3.');
- c.pods=+n;c.step=+s;c.far=confirm('Where is shift 1?\n\nOK = on the far side from your A-B line\nCancel = on your A-B line');
+ c.pods=+n;delete c.step;c.far=confirm('Where is shift 1?\n\nOK = on the far side from your A-B line\nCancel = on your A-B line');
  c.next=0;save();
  if(path)alert('Saved. The drive line only shows for straight A-B lines, not traced curves yet.');
  else if(!A||!B)alert('Saved. Now set A and B to see the line to drive.');
- else if(!plan(c))alert('Saved, but I could not find this paddock on the map. Give the paddock the same name as on the map.')};
+ else{const p=plan(c);alert(p?'The paddock is about '+p.paddockM+' m long and the line is '+c.pods*SPACING+' m, so this is a '+shiftName(p.most)+' shift.':'Saved, but I could not find this paddock on the map. Give the paddock the same name as on the map.')}};
 
 choose(cur);
 
