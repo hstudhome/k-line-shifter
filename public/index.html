@@ -39,7 +39,7 @@ button{flex:1;font-size:19px;padding:14px 8px;border:0;border-radius:8px}
 
 </div>
 <input type="file" id="file" accept=".zip,.kml,.geojson,.json,image/*" hidden>
-<div id="menu"><div class="box"><b>Set up a line</b><div><button id="a">Set A</button><button id="b">Set B</button><button id="curve">Trace curve</button><button id="rename">Name line</button></div><b>Paddocks and map</b><div><button id="new">New paddock</button><button id="split">Split paddock</button><button id="load">Load map</button></div><b>Shift numbers</b><div><button id="restart">Back to 1</button><button id="clear">Clear numbers</button><button id="del">Delete K-Line</button></div><b>Online</b><div><button id="cloud">Online backup: sign in</button></div><button id="close">Close</button></div></div>
+<div id="menu"><div class="box"><b>Set up a line</b><div><button id="a">Set A</button><button id="b">Set B</button><button id="curve">Trace curve</button><button id="rename">Name line</button></div><div><button id="pods">Pods and shifts</button></div><b>Paddocks and map</b><div><button id="new">New paddock</button><button id="split">Split paddock</button><button id="load">Load map</button></div><b>Shift numbers</b><div><button id="restart">Back to 1</button><button id="clear">Clear numbers</button><button id="del">Delete K-Line</button></div><b>Online</b><div><button id="cloud">Online backup: sign in</button></div><button id="close">Close</button></div></div>
 <div id="img"><p id="msg"></p><img id="pic"></div>
 <div class="signin" id="signin"><form id="form"><b>Sign in to back up online</b>
 <input id="email" type="email" placeholder="Email" autocomplete="username" autocapitalize="off" required>
@@ -111,6 +111,7 @@ function draw(){lines.clearLayers();marks.clearLayers();
   .bindTooltip(upText((i+1)+(x.t?' · '+new Date(x.t).toLocaleDateString('en-NZ',{day:'numeric',month:'short'}):'')),{permanent:true}).addTo(marks));
  if(trace&&trace.length>1)L.polyline(trace,{color:'#f0f',weight:4}).addTo(lines);
  if(path)return drawCurve();
+ drawPlan();
  if(!A)return;L.circleMarker(A,{color:'#f00'}).addTo(lines);if(!B)return;
  const[ux,uy]=unit();for(let k=-40;k<=40;k++){const ox=-uy*k*SPACING,oy=ux*k*SPACING;
   L.polyline([ll(ox-ux*1000,oy-uy*1000),ll(ox+ux*1000,oy+uy*1000)],{color:k?'#fff':'#f00',weight:k?1:3,interactive:false}).addTo(lines)}}
@@ -124,9 +125,9 @@ function nearest(){const q=path.map(xy),[x,y]=xy(pos.p);let best;
   if(!best||dist<best.dist)best={dist,d:(dx*(y-ay)-dy*(x-ax)>=0?1:-1)*dist,ux:dx/n,uy:dy/n}}
  return best}
 const metres=(a,b)=>Math.hypot((a[0]-b[0])*M,(a[1]-b[1])*M*Math.cos(a[0]*Math.PI/180));
-function showNext(){const c=sets[cur],t=c?.spots?.[c.next];
+function showNext(){const c=sets[cur],p=plan(c),t=c?.spots?.[c.next]||(p?.[c.next||0]&&{p:p[c.next||0][0]});
  arrow.setLatLngs(t&&pos?[pos.p,t.p]:[]);
- $('next').textContent=!c?'':'Next: shift '+((c.next||0)+1)+(t?(pos?' · '+Math.round(metres(pos.p,t.p))+' m away':''):' (not marked yet)')}
+ $('next').textContent=!c?'':p&&(c.next||0)>=p.length?'All '+p.length+' shifts done: Settings > Back to 1':'Next: shift '+((c.next||0)+1)+(p?' of '+p.length:'')+(t?(pos?' · '+Math.round(metres(pos.p,t.p))+' m away':''):' (not marked yet)')}
 let gpsMsg='Waiting for GPS';
 const rough=()=>pos.acc>30;
 // true if it's OK to save the current position
@@ -188,7 +189,7 @@ $('clear').onclick=()=>{if(sets[cur]&&confirm('Delete all shift numbers for "'+s
 $('follow').onclick=()=>{set3d(false);follow=!follow;$('follow').textContent='Follow: '+(follow?'on':'off');if(follow&&pos)map.setView(pos.p,18)};
 map.on('dragstart',()=>{follow=false;$('follow').textContent='Follow: off'});
 
-const g0=get('geo',null),i0=get('img',null);if(i0)showImg(i0,true);if(g0)showGeo(g0,true);choose(cur);
+const g0=get('geo',null),i0=get('img',null);if(i0)showImg(i0,true);if(g0)showGeo(g0,true);
 let first=true,watch=null;
 function onPos(e){const c=e.coords;pos={p:[c.latitude,c.longitude],acc:c.accuracy};
  if(trace&&c.accuracy<15){const l=trace[trace.length-1];
@@ -289,6 +290,44 @@ $('gear').onclick=()=>$('menu').style.display='block';
 $('menu').addEventListener('click',e=>{if(e.target.closest('button'))$('menu').style.display='none'});
 $('curve').addEventListener('click',()=>document.body.classList.toggle('tracing',!!trace));
 $('stoptrace').onclick=()=>$('curve').click();
+
+// ---- Where to drop the pods (straight A-B lines) ----
+// Saved on each K-Line: pods (how many), step (1 single, 2 double, 3 triple shift), far (shift 1 is opposite A-B).
+// The K-Line lies along A-B. Pod 1 goes 7 m in from the fence at the A end. Positions are 15 m apart across the paddock.
+function paddockFor(c){const fs=get('geo',null)?.features||[],want=pad(c).trim().toLowerCase();
+ const named=fs.find(f=>nameOf(f).trim().toLowerCase()===want);if(named)return named;
+ const[ux,uy]=unit(),[bx,by]=xy(B);
+ for(const d of[0,8,-8]){const q=ll(bx/2-uy*d,by/2+ux*d),p=[q[1],q[0]],f=fs.find(f=>polys(f.geometry).some(r=>inPoly(p,r)));if(f)return f}}
+// uses the current A and B; returns the list of shifts, or null if there's nothing to plan
+function plan(c){if(!c?.pods||path||!A||!B)return null;const f=paddockFor(c);if(!f)return null;
+ const[ux,uy]=unit(),rings=polys(f.geometry).flatMap(r=>r).map(r=>r.map(q=>{const[x,y]=xy([q[1],q[0]]);return[x*ux+y*uy,ux*y-uy*x]}));
+ // rings are now in (along A-B, across A-B) metres
+ const across=rings.flatMap(r=>r.map(q=>q[1])),lo=Math.min(...across),hi=Math.max(...across),side=hi>=-lo?1:-1;
+ // the longest stretch of paddock along the line that sits d metres across from A-B
+ const stretch=d=>{const at=[];for(const r of rings)for(let i=0;i<r.length-1;i++){const[t1,v1]=r[i],[t2,v2]=r[i+1];if((v1>d)!==(v2>d))at.push(t1+(d-v1)*(t2-t1)/(v2-v1))}
+  at.sort((a,b)=>a-b);let best=null;for(let i=0;i+1<at.length;i+=2)if(!best||at[i+1]-at[i]>best[1]-best[0])best=[at[i],at[i+1]];return best&&best[1]-best[0]>=SPACING?best:null};
+ const all=[];for(let k=0;k*SPACING<=Math.max(hi,-lo);k++){const d=side*k*SPACING,st=stretch(k?d:side*2);if(st)all.push({d,st})}
+ if(c.far)all.reverse();
+ // forwards means the A end is the low end of the stretch
+ return all.filter((_,i)=>i%c.step===0).map(({d,st})=>{const pods=Array.from({length:c.pods},(_,i)=>{const t=st[0]+7+i*SPACING;return ll(t*ux-d*uy,t*uy+d*ux)});
+  pods.fit=Math.max(0,Math.floor((st[1]-st[0]-7)/SPACING)+1);return pods})}
+function drawPlan(){const c=sets[cur],p=plan(c);if(!p)return;const n=c.next||0;
+ [n+1,n].forEach(s=>{const pods=p[s];if(!pods)return;const now=s===n;
+  L.polyline(pods,{color:'#ff8c00',weight:now?4:2,opacity:now?1:.5,interactive:false}).addTo(lines);
+  pods.forEach((q,i)=>{const m=L.circleMarker(q,{radius:now?(i?6:10):4,color:'#000',weight:1,fillColor:i<pods.fit?'#ff8c00':'#f00',fillOpacity:now?1:.5,interactive:false}).addTo(lines);
+   if(now&&!i)m.bindTooltip(upText('Drop pod 1 here · shift '+(s+1)+(pods.length>pods.fit?' · only '+pods.fit+' pods fit':'')),{permanent:true,direction:'bottom'})})})}
+$('pods').onclick=()=>{const c=sets[cur];if(!c)return alert('Add a paddock first (New paddock).');
+ const n=prompt('How many pods on '+(lineName(c)||c.name)+'?',c.pods||'');if(n===null)return;
+ if(!(Number.isInteger(+n)&&+n>=1&&+n<=60))return alert('Enter a number of pods from 1 to 60.');
+ const s=prompt('Type 1 for a single shift (15 m), 2 for double (30 m), 3 for triple (45 m)',c.step||1);if(s===null)return;
+ if(!['1','2','3'].includes(s.trim()))return alert('Type 1, 2 or 3.');
+ c.pods=+n;c.step=+s;c.far=confirm('Where is shift 1?\n\nOK = on the far side from your A-B line\nCancel = on your A-B line');
+ c.next=0;save();
+ if(path)alert('Saved. Pod positions only show for straight A-B lines, not traced curves yet.');
+ else if(!A||!B)alert('Saved. Now set A and B to see where the pods go.');
+ else if(!plan(c))alert('Saved, but I could not find this paddock on the map. Give the paddock the same name as on the map.')};
+
+choose(cur);
 
 // ---- Online backup (Supabase). The iPad's own copy is always used first; this copies it online when there is signal.
 // These two values are meant to be public: the database only lets a signed-in user see their own rows.
