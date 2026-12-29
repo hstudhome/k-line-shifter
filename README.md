@@ -9,3 +9,4 @@ iPad web app for shifting K-Line irrigation pods.
 The paddock map and shift records are not stored here. They live on the iPad, with a backup in Supabase behind a sign-in.
 
 Saved data names on the iPad: `sets`, `cur`, `geo`, `img`. Keep them, or convert old data.
+.
