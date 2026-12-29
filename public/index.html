@@ -106,12 +106,12 @@ const xy=p=>[(p[1]-A[1])*M*Math.cos(A[0]*Math.PI/180),(p[0]-A[0])*M];
 const ll=(x,y)=>[A[0]+y/M,A[1]+x/(M*Math.cos(A[0]*Math.PI/180))];
 function unit(){const[x,y]=xy(B),n=Math.hypot(x,y);return[x/n,y/n]}
 function draw(){lines.clearLayers();marks.clearLayers();
+ if(!trace&&plan(sets[cur]))return drawPlan();
  sets.forEach(x=>{if(x!==sets[cur]&&sets[cur]&&pad(x)===pad(sets[cur]))(x.spots||[]).forEach(o=>L.circleMarker(o.p,{radius:4,color:'#aaa',interactive:false}).addTo(marks))});
  const c=sets[cur];(c?.spots||[]).forEach((x,i)=>L.circleMarker(x.p,{radius:8,color:'#fff',fillColor:i===c.next?'#ffd400':'#1e90ff',fillOpacity:1})
   .bindTooltip(upText((i+1)+(x.t?' · '+new Date(x.t).toLocaleDateString('en-NZ',{day:'numeric',month:'short'}):'')),{permanent:true}).addTo(marks));
  if(trace&&trace.length>1)L.polyline(trace,{color:'#f0f',weight:4}).addTo(lines);
  if(path)return drawCurve();
- drawPlan();
  if(!A)return;L.circleMarker(A,{color:'#f00'}).addTo(lines);if(!B)return;
  const[ux,uy]=unit();for(let k=-40;k<=40;k++){const ox=-uy*k*SPACING,oy=ux*k*SPACING;
   L.polyline([ll(ox-ux*1000,oy-uy*1000),ll(ox+ux*1000,oy+uy*1000)],{color:k?'#fff':'#f00',weight:k?1:3,interactive:false}).addTo(lines)}}
@@ -125,9 +125,9 @@ function nearest(){const q=path.map(xy),[x,y]=xy(pos.p);let best;
   if(!best||dist<best.dist)best={dist,d:(dx*(y-ay)-dy*(x-ax)>=0?1:-1)*dist,ux:dx/n,uy:dy/n}}
  return best}
 const metres=(a,b)=>Math.hypot((a[0]-b[0])*M,(a[1]-b[1])*M*Math.cos(a[0]*Math.PI/180));
-function showNext(){const c=sets[cur],p=plan(c),t=c?.spots?.[c.next]||(p?.[c.next||0]&&{p:p[c.next||0][0]});
+function showNext(){const c=sets[cur],p=plan(c),t=p?p[c.next||0]&&{p:p[c.next||0].line[0]}:c?.spots?.[c.next];
  arrow.setLatLngs(t&&pos?[pos.p,t.p]:[]);
- $('next').textContent=!c?'':p&&(c.next||0)>=p.length?'All '+p.length+' shifts done: Settings > Back to 1':'Next: shift '+((c.next||0)+1)+(p?' of '+p.length:'')+(t?(pos?' · '+Math.round(metres(pos.p,t.p))+' m away':''):' (not marked yet)')}
+ $('next').textContent=!c?'':p&&(c.next||0)>=p.length?'All '+p.length+' shifts done: Settings > Back to 1':'Next: shift '+((c.next||0)+1)+(p?' of '+p.length+(c.next?' · move '+c.step*SPACING+' m over':''):'')+(t?(pos?' · '+Math.round(metres(pos.p,t.p))+' m away':''):' (not marked yet)')}
 let gpsMsg='Waiting for GPS';
 const rough=()=>pos.acc>30;
 // true if it's OK to save the current position
@@ -139,11 +139,12 @@ function guide(){showNext();tabs();const g=$('guide');g.className='';g.style.fon
  if(trace){g.textContent='Tracing: ride the fence, then tap Stop';g.style.fontSize='28px';return}
  if(!path&&(!A||!B)){g.style.fontSize='28px';g.textContent=A?'Ride to the other end, then Settings > Set B':'To start a line: Settings > Set A';return}
  let ux,uy,d;if(path)({ux,uy,d}=nearest());else{[ux,uy]=unit();const[x,y]=xy(pos.p);d=ux*y-uy*x}
- const k=Math.round(d/SPACING),off=d-k*SPACING;
+ // with pods set, steer to the one line for this shift; otherwise to the nearest 15 m pass
+ const target=plan(sets[cur])?.[sets[cur].next||0],k=Math.round(d/SPACING),off=d-(target?target.d:k*SPACING);
  let right=off>0;
  if(heading!=null){const h=heading*Math.PI/180;if(Math.sin(h)*ux+Math.cos(h)*uy<0)right=!right}
  const ok=Math.abs(off)<2;if(ok)g.className='on';
- g.textContent=(ok?'ON LINE':(right?Math.abs(off).toFixed(0)+' m ▶':'◀ '+Math.abs(off).toFixed(0)+' m'))+'  (pass '+k+', GPS ±'+Math.round(pos.acc)+' m)';}
+ g.textContent=(ok?'ON LINE':(right?Math.abs(off).toFixed(0)+' m ▶':'◀ '+Math.abs(off).toFixed(0)+' m'))+'  ('+(target?'':'pass '+k+', ')+'GPS ±'+Math.round(pos.acc)+' m)';}
 function choose(i){cur=Math.max(0,Math.min(i,sets.length-1));A=sets[cur]?.A??null;B=sets[cur]?.B??null;path=sets[cur]?.path??null;put('sets',sets);put('cur',cur);
  const m=$('sets');m.textContent='';if(!sets.length)m.add(new Option('No paddocks yet: tap New paddock',0));
  sets.forEach((x,n)=>m.add(new Option(x.name,n)));m.value=cur;draw();guide()}
@@ -180,8 +181,11 @@ $('curve').onclick=()=>{
 const snap=()=>last={i:cur,spots:JSON.stringify(sets[cur].spots||[]),next:sets[cur].next||0};
 function save(){put('sets',sets);draw();guide()}
 $('done').onclick=()=>{if(!goodFix())return;if(!sets.length)newSet();if(!sets.length)return;
- const c=sets[cur];c.spots??=[];c.next??=0;const t=c.spots[c.next];
- if(t&&metres(pos.p,t.p)>10&&!confirm('You are '+Math.round(metres(pos.p,t.p))+' m from shift '+(c.next+1)+'. Count it anyway?'))return;
+ const c=sets[cur];c.spots??=[];c.next??=0;const t=c.spots[c.next],p=plan(c);
+ if(p){const s=p[c.next];if(!s)return alert('All shifts are done. Settings > Back to 1 to start again.');
+  const[ux,uy]=unit(),[x,y]=xy(pos.p),off=Math.abs(ux*y-uy*x-s.d);
+  if(off>10&&!confirm('You are '+Math.round(off)+' m from the line for shift '+(c.next+1)+'. Count it anyway?'))return}
+ else if(t&&metres(pos.p,t.p)>10&&!confirm('You are '+Math.round(metres(pos.p,t.p))+' m from shift '+(c.next+1)+'. Count it anyway?'))return;
  snap();if(t)t.t=Date.now();else c.spots.push({p:pos.p,t:Date.now()});c.next++;save()};
 $('undo').onclick=()=>{if(!last||last.i!==cur)return alert('Nothing to undo.');sets[cur].spots=JSON.parse(last.spots);sets[cur].next=last.next;last=null;save()};
 $('restart').onclick=()=>{if(sets[cur]&&confirm('Start again at shift 1?')){snap();sets[cur].next=0;save()}};
@@ -291,9 +295,10 @@ $('menu').addEventListener('click',e=>{if(e.target.closest('button'))$('menu').s
 $('curve').addEventListener('click',()=>document.body.classList.toggle('tracing',!!trace));
 $('stoptrace').onclick=()=>$('curve').click();
 
-// ---- Where to drop the pods (straight A-B lines) ----
+// ---- Which line to drive next (straight A-B lines) ----
 // Saved on each K-Line: pods (how many), step (1 single, 2 double, 3 triple shift), far (shift 1 is opposite A-B).
-// The K-Line lies along A-B. Pod 1 goes 7 m in from the fence at the A end. Positions are 15 m apart across the paddock.
+// The K-Line lies along A-B. It starts 7 m in from the fence at the A end and is (pods - 1) x 15 m long.
+// Only that one line is drawn, not the pods.
 function paddockFor(c){const fs=get('geo',null)?.features||[],want=pad(c).trim().toLowerCase();
  const named=fs.find(f=>nameOf(f).trim().toLowerCase()===want);if(named)return named;
  const[ux,uy]=unit(),[bx,by]=xy(B);
@@ -308,14 +313,14 @@ function plan(c){if(!c?.pods||path||!A||!B)return null;const f=paddockFor(c);if(
   at.sort((a,b)=>a-b);let best=null;for(let i=0;i+1<at.length;i+=2)if(!best||at[i+1]-at[i]>best[1]-best[0])best=[at[i],at[i+1]];return best&&best[1]-best[0]>=SPACING?best:null};
  const all=[];for(let k=0;k*SPACING<=Math.max(hi,-lo);k++){const d=side*k*SPACING,st=stretch(k?d:side*2);if(st)all.push({d,st})}
  if(c.far)all.reverse();
- // forwards means the A end is the low end of the stretch
- return all.filter((_,i)=>i%c.step===0).map(({d,st})=>{const pods=Array.from({length:c.pods},(_,i)=>{const t=st[0]+7+i*SPACING;return ll(t*ux-d*uy,t*uy+d*ux)});
-  pods.fit=Math.max(0,Math.floor((st[1]-st[0]-7)/SPACING)+1);return pods})}
-function drawPlan(){const c=sets[cur],p=plan(c);if(!p)return;const n=c.next||0;
- [n+1,n].forEach(s=>{const pods=p[s];if(!pods)return;const now=s===n;
-  L.polyline(pods,{color:'#ff8c00',weight:now?4:2,opacity:now?1:.5,interactive:false}).addTo(lines);
-  pods.forEach((q,i)=>{const m=L.circleMarker(q,{radius:now?(i?6:10):4,color:'#000',weight:1,fillColor:i<pods.fit?'#ff8c00':'#f00',fillOpacity:now?1:.5,interactive:false}).addTo(lines);
-   if(now&&!i)m.bindTooltip(upText('Drop pod 1 here · shift '+(s+1)+(pods.length>pods.fit?' · only '+pods.fit+' pods fit':'')),{permanent:true,direction:'bottom'})})})}
+ return all.filter((_,i)=>i%c.step===0).map(({d,st})=>{const want=(c.pods-1)*SPACING,from=st[0]+7,to=Math.max(from,Math.min(from+want,st[1]));
+  return{d,line:[from,to].map(t=>ll(t*ux-d*uy,t*uy+d*ux)),len:want,short:Math.round(from+want-to)}})}
+function drawPlan(){const c=sets[cur],n=c.next||0,s=plan(c)?.[n];if(!s)return;
+ L.polyline(s.line,{color:'#000',weight:11,interactive:false}).addTo(lines);
+ L.polyline(s.line,{color:'#ff8c00',weight:7,interactive:false}).addTo(lines);
+ const end=(q,text,side)=>L.circleMarker(q,{radius:5,color:'#000',weight:2,fillColor:'#fff',fillOpacity:1,interactive:false}).bindTooltip(upText(text),{permanent:true,direction:side}).addTo(lines);
+ end(s.line[0],'Start · shift '+(n+1),'bottom');
+ end(s.line[1],s.short>0?'Fence: line is '+s.short+' m too long':'Stop · '+s.len+' m','top')}
 $('pods').onclick=()=>{const c=sets[cur];if(!c)return alert('Add a paddock first (New paddock).');
  const n=prompt('How many pods on '+(lineName(c)||c.name)+'?',c.pods||'');if(n===null)return;
  if(!(Number.isInteger(+n)&&+n>=1&&+n<=60))return alert('Enter a number of pods from 1 to 60.');
@@ -323,8 +328,8 @@ $('pods').onclick=()=>{const c=sets[cur];if(!c)return alert('Add a paddock first
  if(!['1','2','3'].includes(s.trim()))return alert('Type 1, 2 or 3.');
  c.pods=+n;c.step=+s;c.far=confirm('Where is shift 1?\n\nOK = on the far side from your A-B line\nCancel = on your A-B line');
  c.next=0;save();
- if(path)alert('Saved. Pod positions only show for straight A-B lines, not traced curves yet.');
- else if(!A||!B)alert('Saved. Now set A and B to see where the pods go.');
+ if(path)alert('Saved. The drive line only shows for straight A-B lines, not traced curves yet.');
+ else if(!A||!B)alert('Saved. Now set A and B to see the line to drive.');
  else if(!plan(c))alert('Saved, but I could not find this paddock on the map. Give the paddock the same name as on the map.')};
 
 choose(cur);
