@@ -39,7 +39,7 @@ button{flex:1;font-size:19px;padding:14px 8px;border:0;border-radius:8px}
 
 </div>
 <input type="file" id="file" accept=".zip,.kml,.geojson,.json,image/*" hidden>
-<div id="menu"><div class="box"><b>Zoom</b><div><button id="zin">Zoom in</button><button id="zout">Zoom out</button><button id="zfarm">Whole farm</button></div><b>Set up a line</b><div><button id="a">Set A</button><button id="b">Set B</button><button id="curve">Trace curve</button><button id="rename">Name line</button></div><b>Paddocks and map</b><div><button id="new">New paddock</button><button id="split">Split paddock</button><button id="load">Load map</button></div><b>Shift numbers</b><div><button id="restart">Back to 1</button><button id="clear">Clear numbers</button><button id="del">Delete K-Line</button></div><b>Online</b><div><button id="cloud">Online backup: sign in</button></div><button id="close">Close</button></div></div>
+<div id="menu"><div class="box"><b>Set up a line</b><div><button id="a">Set A</button><button id="b">Set B</button><button id="curve">Trace curve</button><button id="rename">Name line</button></div><b>Paddocks and map</b><div><button id="new">New paddock</button><button id="split">Split paddock</button><button id="load">Load map</button></div><b>Shift numbers</b><div><button id="restart">Back to 1</button><button id="clear">Clear numbers</button><button id="del">Delete K-Line</button></div><b>Online</b><div><button id="cloud">Online backup: sign in</button></div><button id="close">Close</button></div></div>
 <div id="img"><p id="msg"></p><img id="pic"></div>
 <div class="signin" id="signin"><form id="form"><b>Sign in to back up online</b>
 <input id="email" type="email" placeholder="Email" autocomplete="username" autocapitalize="off" required>
@@ -51,7 +51,7 @@ button{flex:1;font-size:19px;padding:14px 8px;border:0;border-radius:8px}
 const SPACING=15,$=id=>document.getElementById(id);
 const get=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}};
 const put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){alert('Could not save on this iPad (file may be too big).')}};
-const map=L.map('map',{zoomControl:false}).setView([-41,174],6);
+const map=L.map('map').setView([-41,174],6);
 L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:20,maxNativeZoom:18,attribution:'Imagery: Esri'}).addTo(map);
 let sets=get('sets',[]),cur=get('cur',0),A=null,B=null,last=null,pos=null,heading=null,follow=true,path=null,trace=null,me,paddocks,overlay;
 // paddock names only show once zoomed in, so they don't pile on top of each other
@@ -289,10 +289,6 @@ $('gear').onclick=()=>$('menu').style.display='block';
 $('menu').addEventListener('click',e=>{if(e.target.closest('button'))$('menu').style.display='none'});
 $('curve').addEventListener('click',()=>document.body.classList.toggle('tracing',!!trace));
 $('stoptrace').onclick=()=>$('curve').click();
-const zoomBy=n=>map.setView(follow&&pos?pos.p:map.getCenter(),map.getZoom()+n,{animate:false});
-$('zin').onclick=()=>zoomBy(2);$('zout').onclick=()=>zoomBy(-2);
-$('zfarm').onclick=()=>{const b=paddocks?.getBounds();if(!b?.isValid())return alert('Load your paddock map first.');
- follow=false;$('follow').textContent='Follow: off';map.fitBounds(b,{animate:false})};
 
 // ---- Online backup (Supabase). The iPad's own copy is always used first; this copies it online when there is signal.
 // These two values are meant to be public: the database only lets a signed-in user see their own rows.
