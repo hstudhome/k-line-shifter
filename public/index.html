@@ -299,7 +299,7 @@ $('stoptrace').onclick=()=>$('curve').click();
 // Saved on each K-Line: pods (how many), far (shift 1 is opposite A-B).
 // The K-Line lies along A-B and is pods x 15 m long, starting at the fence at the A end.
 // A paddock twice that long is a double shift (two lengths end to end), three times is a triple.
-// At each spot across the paddock every length is done, then it moves 15 m over and comes back the other way.
+// Order: each length along the paddock from the A end, then 15 m over and again from the A end.
 // Only that one line is drawn, not the pods.
 function paddockFor(c){const fs=get('geo',null)?.features||[],want=pad(c).trim().toLowerCase();
  const named=fs.find(f=>nameOf(f).trim().toLowerCase()===want);if(named)return named;
@@ -321,10 +321,14 @@ function plan(c){if(!c?.pods||path||!A||!B)return null;const f=paddockFor(c);if(
  const shifts=[];all.forEach(({d,st},row)=>{const m=Math.min(most,times(st[1]-st[0]));
   const parts=Array.from({length:m},(_,i)=>{const from=Math.max(st[0],Math.min(st[0]+i*L,st[1]-L)),to=Math.min(from+L,st[1]);
    return{d,row,part:i+1,parts:m,from,line:[from,to].map(t=>ll(t*ux-d*uy,t*uy+d*ux)),len:L,short:Math.round(from+L-to)}});
-  shifts.push(...(row%2?parts.reverse():parts))});
+  shifts.push(...parts)});
  return Object.assign(shifts,{paddockM:Math.round(length),most})}
-// what to do to get from the last shift to this one
-function moveText(p,n){const s=p[n],o=p[n-1];if(!s||!o)return'';return s.row!==o.row?' · move 15 m over':' · move '+Math.round(Math.abs(s.from-o.from))+' m along'}
+// what to do to get from the last shift to this one, in compass directions (map is north-up)
+const compass=(x,y)=>['north','north-east','east','south-east','south','south-west','west','north-west'][Math.round(Math.atan2(x,y)/(Math.PI/4)+8)%8];
+function moveText(p,n){const s=p[n],o=p[n-1];if(!s||!o)return'';const[ux,uy]=unit(),along=s.from-o.from,m=Math.round(Math.abs(along)),
+ way=Math.sign(along)||1,go=m?m+' m '+compass(ux*way,uy*way):'';
+ if(s.row===o.row)return' · move '+go;
+ const over=Math.sign(s.d-o.d)||1;return' · move '+Math.round(Math.abs(s.d-o.d))+' m '+compass(-uy*over,ux*over)+(go?', then '+go:'')}
 const shiftName=m=>['single','double','triple'][m-1]||m+' x';
 function drawPlan(){const c=sets[cur],n=c.next||0,s=plan(c)?.[n];if(!s)return;
  L.polyline(s.line,{color:'#000',weight:11,interactive:false}).addTo(lines);
