@@ -150,8 +150,8 @@ function choose(i){cur=Math.max(0,Math.min(i,sets.length-1));A=sets[cur]?.A??nul
  sets.forEach((x,n)=>m.add(new Option(x.name,n)));m.value=cur;draw();guide()}
 const pad=x=>x.paddock??x.name;
 function newSet(){const n=(prompt('Paddock name')||'').trim();if(!n)return;
- const c=+prompt('How many K-Lines in this paddock? (1, 2 or 3)','2');if(![1,2,3].includes(c))return alert('Enter 1, 2 or 3.');
- const first=sets.length;for(let i=1;i<=c;i++)sets.push({paddock:n,name:n+' - Line '+'ABC'[i-1],A:null,B:null});choose(first)}
+ const c=+prompt('How many K-Lines in this paddock? (1 to 4)','2');if(![1,2,3,4].includes(c))return alert('Enter a number from 1 to 4.');
+ const first=sets.length;for(let i=1;i<=c;i++)sets.push({paddock:n,name:n+' - Line '+'ABCD'[i-1],A:null,B:null});choose(first)}
 function tabs(){const t=$('tabs');t.textContent='';if(!sets[cur])return;
  sets.forEach((x,i)=>{if(pad(x)!==pad(sets[cur]))return;const b=document.createElement('button');
   b.textContent=(lineName(x)||x.name)+': next '+((x.next||0)+1);
